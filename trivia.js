@@ -211,7 +211,7 @@ function renderQuestion() {
 function hint(q) {
   if (q.kind === 'multi') return 'Pick every answer that fits, then lock in.';
   if (q.kind === 'order') return `Type the letters in order, like ${L.slice(0, q.options.length).split('').reverse().join('')}.`;
-  if (q.kind === 'number') return `Closest guess gets 2 points. Anyone within ${q.tolPct ? Math.round(q.tolPct * 100) + '%' : '±' + fmtN(q.tol)} gets 1.`;
+  if (q.kind === 'number') return `Type each guess. Closest gets 2 points; anyone within ${q.tolPct ? Math.round(q.tolPct * 100) + '%' : '±' + fmtN(q.tol)} gets 1.`;
   if (q.clues) return `Lock in now for ${q.clues.length - game.clue} point${q.clues.length - game.clue > 1 ? 's' : ''}.`;
   if (q.wager) return 'Type each player’s bet, then tap their answer.';
   return '';
@@ -242,7 +242,7 @@ function update() {
   $('factSlot').innerHTML = fact ? `<div class="q-fact">${fact}</div>` : '';
   if (R && q.track && q.play === 'reveal' && !$('embedSlot').innerHTML) $('embedSlot').innerHTML = embed(q.track);
 
-  const n = Object.keys(A).length;
+  const n = players.filter(p => A[p.name] || parseAnswer(q, p.name)).length;
   const scored = players.filter(p => points(game.i, p.name) > 0).length;
   $('answers').innerHTML = `<div class="note ans-head">${R ? `${scored} of ${players.length} scored` : `${hint(q)} ${n} of ${players.length} locked in.`}</div>
     ${players.map(p => answerRow(p, q)).join('')}`;
@@ -271,7 +271,7 @@ function answerRow(p, q) {
         `<button class="ans-btn" data-p="${n}" data-a="${i}" aria-pressed="${d.includes(i)}">${L[i]}</button>`).join('')}</span>${lockBtn}</div>`;
     }
     case 'number':
-      return `<div class="ans-row">${name}<input class="ans-in" type="number" inputmode="numeric" data-in="${n}" value="${typed}" placeholder="${esc(q.unit || 'guess')}" aria-label="${n}’s guess">${lockBtn}</div>`;
+      return `<div class="ans-row">${name}<input class="ans-in" type="text" inputmode="decimal" autocomplete="off" data-in="${n}" value="${typed}" placeholder="${esc(q.unit || 'guess')}" aria-label="${n}’s guess">${lockBtn}</div>`;
     case 'order':
       return `<div class="ans-row">${name}<input class="ans-in" data-in="${n}" value="${typed}" maxlength="${q.options.length}" placeholder="${L.slice(0, q.options.length)}" autocapitalize="characters" autocomplete="off" aria-label="${n}’s order">${lockBtn}</div>`;
     default: {
@@ -297,27 +297,48 @@ function result(q, name) {
   return `<span class="ans-res ${pts > 0 ? 'ok' : 'bad'}">${esc(what)} · ${pts > 0 ? '+' : ''}${pts}</span>`;
 }
 
-function lock(name) {
-  const q = game.qs[game.i], A = game.answers[game.i];
-  const input = root.querySelector(`[data-in="${CSS.escape(name)}"]`);
+// Turn what was typed or picked into an answer, or null if it isn't valid yet.
+function parseAnswer(q, name) {
   if (q.kind === 'multi') {
     const d = game.draft[name] || [];
-    if (!d.length) return;
-    A[name] = { a: [...d].sort((x, y) => x - y) };
-  } else if (q.kind === 'number') {
-    const v = parseFloat(String(input?.value || '').replace(/[,\s%]/g, ''));
-    if (isNaN(v)) { input?.classList.add('invalid'); input?.focus(); return; }
-    A[name] = { a: v };
-  } else if (q.kind === 'order') {
-    const s = String(input?.value || '').toUpperCase().replace(/[^A-F]/g, '');
-    const idx = s.split('').map(c => L.indexOf(c));
-    const valid = idx.length === q.options.length && new Set(idx).size === idx.length && idx.every(i => i >= 0 && i < q.options.length);
-    if (!valid) { input?.classList.add('invalid'); input?.focus(); return; }
-    A[name] = { a: idx };
+    return d.length ? { a: [...d].sort((x, y) => x - y) } : null;
   }
+  const raw = String(game.typing[name] ?? '').trim();
+  if (!raw) return null;
+  if (q.kind === 'number') {
+    const m = raw.toLowerCase().replace(/[,\s%]/g, '').match(/^(-?\d*\.?\d+)(k)?$/);
+    return m ? { a: parseFloat(m[1]) * (m[2] ? 1000 : 1) } : null;
+  }
+  if (q.kind === 'order') {
+    const idx = raw.toUpperCase().replace(/[^A-F]/g, '').split('').map(c => L.indexOf(c));
+    const ok = idx.length === q.options.length && new Set(idx).size === idx.length && idx.every(i => i >= 0 && i < q.options.length);
+    return ok ? { a: idx } : null;
+  }
+  return null;
+}
+
+function lock(name) {
+  const q = game.qs[game.i];
+  const ans = parseAnswer(q, name);
+  if (!ans) {
+    const input = root.querySelector(`[data-in="${CSS.escape(name)}"]`);
+    input?.classList.add('invalid'); input?.focus();
+    return;
+  }
+  game.answers[game.i][name] = ans;
   delete game.open[name];
   delete game.typing[name];
   update();
+}
+
+// On reveal, count anything typed or picked that wasn't locked in yet.
+function lockPending() {
+  const q = game.qs[game.i], A = game.answers[game.i];
+  for (const p of players) {
+    if (A[p.name] && !game.open[p.name]) continue;
+    const ans = parseAnswer(q, p.name);
+    if (ans) { A[p.name] = ans; delete game.open[p.name]; }
+  }
 }
 
 function onClick(e) {
@@ -349,6 +370,7 @@ function onClick(e) {
   } else if (b.id === 'clue') {
     game.clue++;
   } else if (b.id === 'reveal') {
+    lockPending();
     game.revealed = true;
   } else if (b.id === 'next') {
     const prevRound = roundOf(game.i);
@@ -388,3 +410,6 @@ function renderEnd() {
   document.getElementById('again').onclick = startGame;
   document.getElementById('lobby').onclick = () => { game = null; renderLobby(); };
 }
+
+// Read-only access for the local test pages in tests/.
+export const _testState = { get game() { return game; } };

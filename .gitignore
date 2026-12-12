@@ -1,0 +1,6 @@
+# Only the files the website needs are published. Everything else stays local.
+tests/
+_test*
+serve.sh
+README.md
+.DS_Store

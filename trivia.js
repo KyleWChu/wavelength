@@ -225,7 +225,7 @@ export function buildGame(P, n) {
 // ---------- state ----------
 let players = (() => { try { return JSON.parse(localStorage.getItem(LS)) || []; } catch { return []; } })();
 const savePlayers = () => localStorage.setItem(LS, JSON.stringify(players));
-let game = null; // { qs, i, picked, awards: [Set of names], n }
+let game = null; // { qs, i, revealed, answers: [{ playerName: optionIndex }], open }
 let qCount = 10;
 let ctx, root;
 
@@ -308,71 +308,111 @@ function renderLobby(msg = '') {
   root.querySelectorAll('.rm').forEach(b => b.onclick = () => { players.splice(+b.dataset.i, 1); savePlayers(); renderLobby(); });
   root.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { qCount = +b.dataset.n; renderLobby(msg); });
   $('start').onclick = () => {
-    const qs = buildGame(players, qCount);
-    if (!qs.length) return renderLobby('<p class="error" style="margin-top:12px">Not enough data to make questions yet.</p>');
-    game = { qs, i: 0, picked: null, awards: qs.map(() => new Set()) };
+    game = newGame();
+    if (!game.qs.length) { game = null; return renderLobby('<p class="error" style="margin-top:12px">Not enough data to make questions yet.</p>'); }
     renderQuestion();
   };
 }
 
 const embed = t => `<div class="embed"><iframe title="Song preview" src="https://open.spotify.com/embed/track/${encodeURIComponent(t[0])}?theme=0" width="100%" height="80" frameborder="0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe></div>`;
 
+const LETTERS = 'ABCD';
+function newGame() {
+  const qs = buildGame(players, qCount);
+  return { qs, i: 0, revealed: false, answers: qs.map(() => ({})), open: {} };
+}
+
+// One point for every correct, revealed answer.
 function scores() {
   const s = Object.fromEntries(players.map(p => [p.name, 0]));
-  game.awards.forEach(set => set.forEach(n => { if (n in s) s[n]++; }));
+  game.qs.forEach((q, j) => {
+    if (j > game.i || (j === game.i && !game.revealed)) return;
+    for (const [n, a] of Object.entries(game.answers[j])) if (a === q.answer && n in s) s[n]++;
+  });
   return Object.entries(s).sort((a, b) => b[1] - a[1]);
 }
 const scoreboardHtml = () => `<div class="sb">${scores().map(([n, v]) => `<div class="sb-row"><span>${esc(n)}</span><b class="num">${v}</b></div>`).join('')}</div>`;
 
+function answerRow(p, q, A, R) {
+  const a = A[p.name], n = esc(p.name);
+  if (R) {
+    const ok = a === q.answer;
+    return `<div class="ans-row"><span class="ans-name">${n}</span>
+      <span class="ans-res ${a == null ? 'none' : ok ? 'ok' : 'bad'}">${a == null ? 'No answer' : `${ok ? '✓' : '✗'} ${LETTERS[a]}${ok ? ' · +1' : ''}`}</span></div>`;
+  }
+  if (a != null && !game.open[p.name]) {
+    return `<div class="ans-row"><span class="ans-name">${n}</span><span class="ans-locked">Locked in</span>
+      <button class="linkbtn" data-change="${n}">Change</button></div>`;
+  }
+  return `<div class="ans-row"><span class="ans-name">${n}</span><span class="ans-btns">${q.options.map((_, i) =>
+    `<button class="ans-btn" data-p="${n}" data-a="${i}" aria-label="${n} answers ${LETTERS[i]}">${LETTERS[i]}</button>`).join('')}</span></div>`;
+}
+
 function renderQuestion() {
   const q = game.qs[game.i];
   root.innerHTML = `
-  <div class="game">
+  <div class="game" id="game">
     <section class="card qcard">
       <div class="q-meta"><span>Question ${game.i + 1} of ${game.qs.length}</span><span class="chip">${esc(q.about)}</span>${playable(q.track) && q.play === 'ask' ? '<span class="chip">♪ press play</span>' : ''}</div>
       <h2 class="q-prompt">${esc(q.prompt)}</h2>
       <div id="embedSlot">${playable(q.track) && q.play === 'ask' ? embed(q.track) : ''}</div>
-      <div class="q-opts ${q.options.length === 2 ? 'two' : ''}">${q.options.map((o, i) => `<button class="opt" data-i="${i}">${esc(o)}</button>`).join('')}</div>
-      <div id="reveal"></div>
+      <div id="opts"></div>
+      <div id="factSlot"></div>
+      <div class="answers" id="answers"></div>
+      <div id="actions"></div>
     </section>
     <aside class="card">
-      <div class="card-head"><div><h3>Scores</h3><div class="sub">After each answer, tap who got it right</div></div></div>
-      <div id="sb">${scoreboardHtml()}</div>
+      <div class="card-head"><div><h3>Scores</h3><div class="sub">One point per correct answer</div></div></div>
+      <div id="sb"></div>
       <button class="linkbtn" id="quit" style="margin-top:14px">End game</button>
     </aside>
   </div>`;
-  root.querySelectorAll('.opt').forEach(b => b.onclick = () => reveal(+b.dataset.i));
-  document.getElementById('quit').onclick = () => { game.i = game.qs.length; renderEnd(); };
-  if (game.picked != null) reveal(game.picked);
+  document.getElementById('game').addEventListener('click', onGameClick);
+  updateQuestion();
 }
 
-function reveal(pick) {
-  const q = game.qs[game.i];
-  if (root.querySelector('.opt.correct')) return;
-  game.picked = pick;
-  root.querySelectorAll('.opt').forEach((b, i) => {
-    b.disabled = true;
-    if (i === q.answer) { b.classList.add('correct'); b.insertAdjacentHTML('afterbegin', '<span class="mark">✓</span>'); }
-    else if (i === pick) { b.classList.add('wrong'); b.insertAdjacentHTML('afterbegin', '<span class="mark">✗</span>'); }
-  });
-  if (playable(q.track) && q.play === 'reveal') document.getElementById('embedSlot').innerHTML = embed(q.track);
-  const awarded = game.awards[game.i];
-  document.getElementById('reveal').innerHTML = `
-    <div class="q-fact"><b>${pick === q.answer ? 'Correct!' : `Answer: ${esc(q.options[q.answer])}`}</b> ${esc(q.fact)}</div>
-    <div class="award"><span class="note">Who got it right?</span>
-      ${players.map(p => `<button class="award-chip" data-n="${esc(p.name)}" aria-pressed="${awarded.has(p.name)}">${esc(p.name)}</button>`).join('')}</div>
-    <button class="primary" id="next">${game.i + 1 < game.qs.length ? 'Next question' : 'See final scores'}</button>`;
-  root.querySelectorAll('.award-chip').forEach(c => c.onclick = () => {
-    const n = c.dataset.n;
-    awarded.has(n) ? awarded.delete(n) : awarded.add(n);
-    c.setAttribute('aria-pressed', String(awarded.has(n)));
-    document.getElementById('sb').innerHTML = scoreboardHtml();
-  });
-  document.getElementById('next').onclick = () => {
-    game.i++; game.picked = null;
-    game.i >= game.qs.length ? renderEnd() : renderQuestion();
+// Re-renders everything except the song player, so music keeps playing while answers are locked in.
+function updateQuestion() {
+  const q = game.qs[game.i], A = game.answers[game.i], R = game.revealed;
+  const $ = id => document.getElementById(id);
+  $('opts').innerHTML = `<div class="q-opts ${q.options.length === 2 ? 'two' : ''}">${q.options.map((o, i) =>
+    `<div class="opt ${R ? (i === q.answer ? 'correct' : 'dim') : ''}"><span class="letter">${R && i === q.answer ? '✓' : LETTERS[i]}</span>${esc(o)}</div>`).join('')}</div>`;
+  $('factSlot').innerHTML = R ? `<div class="q-fact"><b>${LETTERS[q.answer]}. ${esc(q.options[q.answer])}.</b> ${esc(q.fact)}</div>` : '';
+  if (R && playable(q.track) && q.play === 'reveal' && !$('embedSlot').innerHTML) $('embedSlot').innerHTML = embed(q.track);
+  const answered = Object.keys(A).length;
+  const right = players.filter(p => A[p.name] === q.answer).length;
+  $('answers').innerHTML = `<div class="note ans-head">${R
+    ? `${right} of ${players.length} got it right`
+    : `Lock in everyone’s answers · ${answered} of ${players.length} in`}</div>${players.map(p => answerRow(p, q, A, R)).join('')}`;
+  $('actions').innerHTML = R
+    ? `<button class="primary" id="next">${game.i + 1 < game.qs.length ? 'Next question' : 'See final scores'}</button>`
+    : `<button class="primary" id="reveal">${answered === players.length ? 'Reveal answer' : `Reveal answer (${players.length - answered} still to answer)`}</button>`;
+  $('sb').innerHTML = scoreboardHtml();
+}
+
+function onGameClick(e) {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const A = game.answers[game.i];
+  if (b.dataset.a != null && !game.revealed) {
+    A[b.dataset.p] = +b.dataset.a;
+    delete game.open[b.dataset.p];
+  } else if (b.dataset.change != null && !game.revealed) {
+    game.open[b.dataset.change] = true;
+  } else if (b.id === 'reveal') {
+    game.revealed = true;
+  } else if (b.id === 'next') {
+    game.i++; game.revealed = false; game.open = {};
+    if (game.i >= game.qs.length) renderEnd(); else renderQuestion();
     scrollTo(0, 0);
-  };
+    return;
+  } else if (b.id === 'quit') {
+    if (game.revealed) game.i++;
+    game.qs = game.qs.slice(0, game.i);
+    renderEnd();
+    return;
+  } else return;
+  updateQuestion();
 }
 
 function renderEnd() {
@@ -389,8 +429,7 @@ function renderEnd() {
     </div>
   </section>`;
   document.getElementById('again').onclick = () => {
-    const qs = buildGame(players, qCount);
-    game = { qs, i: 0, picked: null, awards: qs.map(() => new Set()) };
+    game = newGame();
     renderQuestion();
   };
   document.getElementById('lobby').onclick = () => { game = null; renderLobby(); };

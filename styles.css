@@ -231,3 +231,23 @@ footer { color: var(--text-tertiary); font-size: 12px; text-align: center; paddi
 .sb-row:nth-child(1) { background: var(--surface-2); }
 .sb.big .sb-row { font-size: 17px; padding: 10px 12px; }
 .end { max-width: 560px; margin: 0 auto; width: 100%; padding: 28px; }
+
+/* per-player answers */
+div.opt { display: flex; align-items: center; cursor: default; }
+.opt .letter { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--surface-1); border: 1px solid var(--border); font-size: 13px; font-weight: 700; margin-right: 12px; flex-shrink: 0; }
+.opt.correct .letter { background: var(--good); border-color: var(--good); color: #fff; }
+.opt.dim { opacity: .5; }
+.answers { margin-top: 20px; border-top: 1px solid var(--border); padding-top: 14px; }
+.ans-head { margin-bottom: 8px; }
+.ans-row { display: flex; align-items: center; gap: 12px; padding: 6px 0; min-height: 42px; }
+.ans-name { font-weight: 600; min-width: 110px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ans-btns { display: flex; gap: 6px; }
+.ans-btn { width: 40px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); font-weight: 700; }
+.ans-btn:hover { border-color: var(--accent); color: var(--accent); }
+.ans-locked { color: var(--text-secondary); }
+.ans-locked::before { content: "\25CF  "; color: var(--accent); }
+.ans-res { font-weight: 600; font-variant-numeric: tabular-nums; }
+.ans-res.ok { color: var(--good); }
+.ans-res.bad { color: #d63a3b; }
+.ans-res.none { color: var(--text-tertiary); font-weight: 400; }
+#actions { margin-top: 16px; }

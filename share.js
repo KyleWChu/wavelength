@@ -8,7 +8,7 @@ const year = t => { const y = parseInt(t?.album?.release_date); return y >= 1900
 const T = t => [t.id, t.name, (t.artists || []).map(a => a.name).join(', '), year(t)];
 const r2 = x => (x == null || isNaN(x) ? null : Math.round(x * 100) / 100);
 
-export function buildProfile(D, A, name) {
+export function buildProfile(D, A, name, wrapped = null) {
   const keys = { short_term: 's', medium_term: 'm', long_term: 'l' };
   const ta = {}, tt = {}, era = {};
   for (const [r, k] of Object.entries(keys)) {
@@ -50,7 +50,17 @@ export function buildProfile(D, A, name) {
     ta, tt, era, g: genres, lib,
     rec: A.recent.length ? { n: A.recent.length, min: Math.round(A.recentMinutes), rep: rep ? [...T(rep.t), rep.n] : null } : null,
     cons: r2(A.consistency),
+    w: cleanWrapped(wrapped),
   };
+}
+
+/** Optional numbers a player typed in from their Spotify Wrapped. */
+function cleanWrapped(w) {
+  if (!w) return undefined;
+  const str = v => (String(v || '').trim().slice(0, 80) || undefined);
+  const min = parseInt(String(w.min || '').replace(/[^\d]/g, ''), 10);
+  const out = { min: min > 0 && min < 600000 ? min : undefined, artist: str(w.artist), song: str(w.song), genre: str(w.genre), fun: str(w.fun) };
+  return Object.values(out).some(v => v !== undefined) ? out : undefined;
 }
 
 function toB64url(bytes) {

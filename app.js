@@ -654,20 +654,39 @@ function showShare() {
         </ul>
         <p class="note">Not included: your email, Spotify username or account ID, playlists, or your play history.</p>
       </section>
-    </div></main>`;
+    </div>
+    <section class="card">
+      <div class="card-head"><div><h3>Add your Wrapped (optional)</h3>
+        <div class="sub">Open your Spotify Wrapped and copy a few things in. They unlock the Wrapped round, and anything left blank is skipped.</div></div></div>
+      <div class="wrap-grid">
+        <label class="field">Minutes listened<input id="w_min" inputmode="numeric" placeholder="e.g. 48,213" autocomplete="off"></label>
+        <label class="field">Top artist<input id="w_artist" placeholder="Your #1 artist" autocomplete="off"></label>
+        <label class="field">Top song<input id="w_song" placeholder="Your #1 song" autocomplete="off"></label>
+        <label class="field">Top genre<input id="w_genre" placeholder="e.g. indie pop" autocomplete="off"></label>
+        <label class="field wide">One fun thing from your Wrapped<input id="w_fun" maxlength="80" placeholder="Something memorable it said about you" autocomplete="off"></label>
+      </div>
+      <p class="fine">Your code above updates as you type.</p>
+    </section></main>`;
   wireHeader();
   const $ = id => document.getElementById(id);
   let timer;
+  const W = ['min', 'artist', 'song', 'genre', 'fun'];
+  const saved = getWrapped();
+  W.forEach(k => { $('w_' + k).value = saved[k] || ''; });
   const gen = async () => {
-    const code = await encodeProfile(buildProfile(state.data, state.A, $('pname').value.trim() || defName));
+    const w = Object.fromEntries(W.map(k => [k, $('w_' + k).value]));
+    localStorage.setItem('wl_wrapped', JSON.stringify(w));
+    const code = await encodeProfile(buildProfile(state.data, state.A, $('pname').value.trim() || defName, w));
     $('code').value = code;
     $('codeInfo').textContent = `${(code.length / 1000).toFixed(1)}k characters`;
   };
-  $('pname').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(gen, 250); });
+  [$('pname'), ...W.map(k => $('w_' + k))].forEach(el => el.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(gen, 250); }));
   $('copyCode').onclick = async e => { await navigator.clipboard?.writeText($('code').value); e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy code'; }, 1500); };
   $('code').addEventListener('focus', e => e.target.select());
   gen();
 }
+
+function getWrapped() { try { return JSON.parse(localStorage.getItem('wl_wrapped')) || {}; } catch { return {}; } }
 
 function showTrivia() {
   $app.innerHTML = headerHtml('trivia') + '<main class="dash" id="view"></main>';
@@ -675,10 +694,14 @@ function showTrivia() {
   renderTrivia(document.getElementById('view'), {
     shareUrl: BASE + '#/share',
     canShareSelf: !!state.A,
-    selfProfile: async () => buildProfile(state.data, state.A, (state.data.me?.display_name || 'Me').split(' ')[0]),
+    selfProfile: async () => buildProfile(state.data, state.A, (state.data.me?.display_name || 'Me').split(' ')[0], getWrapped()),
     demoProfiles: () => [['Alex', 11], ['Sam', 22], ['Jordan', 33]].map(([n, seed]) => {
-      const d = makeDemoData(seed, n);
-      return buildProfile(d, analyze(d), n);
+      const d = makeDemoData(seed, n), A = analyze(d);
+      const fun = { Alex: 'Your Listening Place: Lisbon', Sam: 'You were in the top 2% of listeners for Coral Season', Jordan: 'Your year as a book: The Midnight Arcade' }[n];
+      return buildProfile(d, A, n, {
+        min: 20000 + seed * 1170, artist: d.top.artists.long_term[1]?.name, song: d.top.tracks.long_term[0]?.name,
+        genre: A.ranges.long_term.genres[1]?.label, fun,
+      });
     }),
   });
 }
